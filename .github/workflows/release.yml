@@ -7,41 +7,58 @@ on:
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}
-  GO_VERSION: '1.26.3'
-  NODE_VERSION: '22.21.1'
+  GO_VERSION: '1.27.4'
+  NODE_VERSION: '22.23.4'
   PNPM_VERSION: '10.13.1'
-  GOLANGCI_LINT_VERSION: 'v2.12.1'
-  GOVULNCHECK_VERSION: 'v1.1.4'
-  GRPCURL_VERSION: 'v1.9.3'
+  GOVULNCHECK_VERSION: 'v1.9.0'
 
 permissions:
   contents: read
 
 jobs:
   # ---------------------------------------------------------------------------
-  # Re-run every gate ci.yml runs. A broken build must NOT publish.
+  # Publish only commits on `main` whose full CI suite already passed; only the
+  # live vulnerability databases (which update daily) re-run on tag creation.
   # ---------------------------------------------------------------------------
-  lint:
-    name: Lint
+  verified:
+    name: CI passed on this commit
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      checks: read
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-go@v6
-        with:
-          go-version: ${{ env.GO_VERSION }}
-          cache: true
-      - name: golangci-lint
-        uses: golangci/golangci-lint-action@v9
-        with:
-          version: ${{ env.GOLANGCI_LINT_VERSION }}
-          only-new-issues: true
-          args: --config=.golangci.yml
+      - name: The tag is on main and main's CI passed on it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          status="$(gh api "repos/$REPO/compare/main...$SHA" --jq .status)"
+          if [[ "$status" != identical && "$status" != behind ]]; then
+            echo "::error::$SHA is not on main (compare status: $status); tag a commit from main"
+            exit 1
+          fi
+          for _ in $(seq 1 90); do
+            conclusions="$(gh api "repos/$REPO/commits/$SHA/check-runs?check_name=All%20Checks%20Passed&per_page=100" \
+              --jq '[.check_runs[] | select(.app.slug == "github-actions") | .conclusion // "pending"] | join(" ")')"
+            if [[ " $conclusions " == *" success "* ]]; then
+              echo "CI passed on $SHA"
+              exit 0
+            fi
+            if [[ -n "$conclusions" && " $conclusions " != *" pending "* ]]; then
+              echo "::error::CI did not pass on $SHA (conclusions: $conclusions)"
+              exit 1
+            fi
+            sleep 10
+          done
+          echo "::error::no passing CI on $SHA after 15 minutes"
+          exit 1
 
   vuln:
     name: Vulnerability scan
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-go@v6
@@ -52,132 +69,36 @@ jobs:
         run: go install golang.org/x/vuln/cmd/govulncheck@${{ env.GOVULNCHECK_VERSION }}
       - name: govulncheck
         run: govulncheck ./...
-
-  test:
-    name: Build + Test + Coverage
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    services:
-      redis:
-        image: redis:7.4.2-alpine
-        ports:
-          - 6379:6379
-        options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 5s
-          --health-timeout 3s
-          --health-retries 12
-      postgres:
-        image: postgres:16.13-alpine3.23
-        env:
-          POSTGRES_USER: quota
-          POSTGRES_PASSWORD: quota
-          POSTGRES_DB: quota
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U quota -d quota"
-          --health-interval 5s
-          --health-timeout 3s
-          --health-retries 12
-    steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-go@v6
+      - name: Run Trivy filesystem vulnerability scanner
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
-          go-version: ${{ env.GO_VERSION }}
-          cache: true
-      - name: go test (race + coverage)
-        env:
-          QUOTA_TEST_REDIS_URL: redis://localhost:6379/0
-          QUOTA_TEST_POSTGRES_URL: postgres://quota:quota@localhost:5432/quota?sslmode=disable
-        run: bash scripts/run-coverage.sh
-      - name: Coverage gate (internal/ + ratelimiterserver = 100%)
-        run: bash scripts/coverage-gate.sh cover.out 100 internal/ ratelimiterserver
-      - name: Coverage gate (per-package)
-        run: bash scripts/coverage-gate.sh cover.out --config .coverage-gates.yml
+          scan-type: fs
+          scan-ref: .
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: '1'
 
-  smoke:
-    name: Boot smoke
+  docs:
+    name: Verify Release Docs
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-go@v6
-        with:
-          go-version: ${{ env.GO_VERSION }}
-          cache: true
-      - name: go test -tags=smoke
-        run: |
-          if compgen -G "tests/smoke/*.go" > /dev/null; then
-            go test -tags=smoke -timeout=120s ./tests/smoke/...
-          else
-            echo "no smoke tests under tests/smoke — skipping"
-          fi
-
-  fuzz:
-    name: Fuzz smoke
-    runs-on: ubuntu-24.04
-    timeout-minutes: 8
-    steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-go@v6
-        with:
-          go-version: ${{ env.GO_VERSION }}
-          cache: true
-      - name: Discover and run fuzz targets (seed corpus + 15s each)
-        shell: bash
-        run: |
-          set -euo pipefail
-          mapfile -t targets < <(
-            grep -rEn --include='*_test.go' '^func (Fuzz[A-Za-z0-9_]+)\(' . \
-              | sed -E 's|^(.*)/[^/]+:[0-9]+:func (Fuzz[A-Za-z0-9_]+).*$|\1\t\2|' \
-              | sort -u
-          )
-          if [[ ${#targets[@]} -eq 0 ]]; then
-            echo "no fuzz targets — skipping"; exit 0
-          fi
-          for entry in "${targets[@]}"; do
-            dir="${entry%$'\t'*}"
-            name="${entry##*$'\t'}"
-            echo "::group::fuzz $name in $dir"
-            go test -run="^${name}$" -timeout=120s "./$dir"
-            go test -run='^$' -fuzz="^${name}$" -fuzztime=15s -parallel=4 -timeout=120s "./$dir"
-            echo "::endgroup::"
-          done
-
-  docker-smoke:
-    name: Docker Smoke
-    runs-on: ubuntu-24.04
+    needs: [verified]
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-      - name: Build image
-        uses: docker/build-push-action@v7
+      - uses: pnpm/action-setup@v6
         with:
-          context: .
-          target: server
-          push: false
-          load: true
-          tags: rate-limiter:release-smoke
-
-  e2e:
-    name: Release E2E
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-go@v6
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@v6
         with:
-          go-version: ${{ env.GO_VERSION }}
-          cache: true
-      - name: Install grpcurl
-        run: |
-          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
-          go install github.com/fullstorydev/grpcurl/cmd/grpcurl@${{ env.GRPCURL_VERSION }}
-      - name: Run Docker Compose critical RPC e2e
-        run: test/e2e/docker-compose-critical-rpcs.sh
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: docs-site/pnpm-lock.yaml
+      - name: Install docs dependencies
+        working-directory: docs-site
+        run: pnpm install --frozen-lockfile
+      - name: Build docs
+        working-directory: docs-site
+        run: pnpm build
 
   # ---------------------------------------------------------------------------
   # Build, push, and sign the published multi-arch image.
@@ -185,7 +106,7 @@ jobs:
   build-and-push:
     name: Build and Push Image
     runs-on: ubuntu-24.04
-    needs: [lint, vuln, test, smoke, fuzz, docker-smoke, e2e]
+    needs: [verified, vuln]
     permissions:
       contents: read
       packages: write
@@ -200,9 +121,6 @@ jobs:
         run: |
           VER="${GITHUB_REF_NAME#v}"
           echo "$VER" > VERSION
-
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v4
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
@@ -236,8 +154,7 @@ jobs:
           target: server
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=ci-docker
           sbom: true
           provenance: mode=max
           build-args: |
@@ -254,16 +171,10 @@ jobs:
           DIGEST: ${{ steps.build.outputs.digest }}
           TAGS: ${{ steps.meta.outputs.tags }}
         run: |
-          # Sign each tag's specific digest. cosign records the signature in the same registry.
           for tag in $TAGS; do
             cosign sign --yes "${tag}@${DIGEST}"
           done
 
-  # ---------------------------------------------------------------------------
-  # Post-publish image vulnerability scan. The tag is already published; this
-  # fails the run (and surfaces a SARIF alert) if HIGH/CRITICAL CVEs are found
-  # so the operator is warned before users pull it.
-  # ---------------------------------------------------------------------------
   scan-image:
     name: Scan published image (Trivy)
     runs-on: ubuntu-24.04
@@ -284,7 +195,6 @@ jobs:
           echo "image=${first_tag}" >> "$GITHUB_OUTPUT"
 
       - name: Run Trivy vulnerability scanner
-        # v0.36.0, pinned by commit SHA against tag retargeting.
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: ${{ steps.tag.outputs.image }}
@@ -334,7 +244,7 @@ jobs:
   release-artifacts:
     name: GitHub Release
     runs-on: ubuntu-24.04
-    needs: [build-and-push, verify-published-image]
+    needs: [build-and-push, verify-published-image, docs]
     permissions:
       contents: write
     steps:
@@ -386,25 +296,3 @@ jobs:
             "dist/rate-limiter-protos-${VER}.tar.gz" \
             "dist/rate-limiter-protos-${VER}.zip" \
             "dist/rate-limiter-protos-${VER}.sha256"
-
-  docs:
-    name: Verify Release Docs
-    runs-on: ubuntu-24.04
-    needs: [release-artifacts]
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v6
-      - uses: pnpm/action-setup@v6
-        with:
-          version: ${{ env.PNPM_VERSION }}
-      - uses: actions/setup-node@v6
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: pnpm
-          cache-dependency-path: docs-site/pnpm-lock.yaml
-      - name: Install docs dependencies
-        working-directory: docs-site
-        run: pnpm install --frozen-lockfile
-      - name: Build docs
-        working-directory: docs-site
-        run: pnpm build
