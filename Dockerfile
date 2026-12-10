@@ -8,7 +8,7 @@
 #     -e QUOTA_REDIS_URL=redis://redis:6379/0 \
 #     rate-limiter
 
-FROM --platform=$BUILDPLATFORM golang:1.26.3-alpine3.23 AS builder
+FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine3.23 AS builder
 
 ARG TARGETOS
 ARG TARGETARCH
@@ -20,7 +20,8 @@ WORKDIR /app
 RUN apk add --no-cache ca-certificates
 
 COPY go.mod go.sum ./
-RUN go mod download
+RUN --mount=type=cache,target=/go/pkg/mod \
+    go mod download
 
 COPY cmd/ ./cmd/
 COPY gen/ ./gen/
@@ -29,7 +30,9 @@ COPY quota/ ./quota/
 COPY ratelimiterserver/ ./ratelimiterserver/
 COPY VERSION ./
 
-RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,id=rate-limiter-go-build-${TARGETARCH},target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
     go build \
       -ldflags="-s -w -X main.version=$VERSION -X main.commit=$COMMIT" \
       -o /bin/quota-service \

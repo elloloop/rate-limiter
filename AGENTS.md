@@ -114,10 +114,10 @@ gets pulled at build/run time pins to a specific patch version (or
 better, a content digest):
 
 - `redis:7.4-alpine` — never `:7`, never `:alpine`
-- `golang:1.26.3-alpine3.23` — never `:alpine`, never `:1.26`
-- `GO_VERSION: '1.26.3'` — never `'1.26'`, never `'stable'`
-- `go-version: '1.26.3'` in `actions/setup-go` — never `'1.26.x'`
-- `golangci-lint@v2.12.1` — never `@latest`
+- `golang:1.27.4-alpine3.23` — never `:alpine`, never `:1.27`
+- `GO_VERSION: '1.27.4'` — never `'1.27'`, never `'stable'`
+- `go-version: '1.27.4'` in `actions/setup-go` — never `'1.27.x'`
+- `golangci-lint@v2.15.0` — never `@latest`
 - `protoc-gen-go v1.36.11` — pinned in `go install …@v1.36.11`
 
 Why: builds must be reproducible. A floating tag means yesterday's

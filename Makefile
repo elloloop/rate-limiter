@@ -18,8 +18,8 @@
 
 SHELL := /bin/bash
 
-GOLANGCI_LINT_VERSION ?= v2.12.1
-GOVULNCHECK_VERSION   ?= v1.1.4
+GOLANGCI_LINT_VERSION ?= v2.15.0
+GOVULNCHECK_VERSION   ?= v1.9.0
 REDIS_IMAGE           ?= redis:7.4.2-alpine
 POSTGRES_IMAGE        ?= postgres:16.13-alpine3.23
 
