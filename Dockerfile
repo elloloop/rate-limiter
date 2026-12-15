@@ -8,7 +8,7 @@
 #     -e QUOTA_REDIS_URL=redis://redis:6379/0 \
 #     rate-limiter
 
-FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine3.23 AS builder
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine3.24 AS builder
 
 ARG TARGETOS
 ARG TARGETARCH

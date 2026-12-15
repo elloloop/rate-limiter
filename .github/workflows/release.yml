@@ -7,7 +7,7 @@ on:
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository }}
-  GO_VERSION: '1.27.4'
+  GO_VERSION: '1.27.5'
   NODE_VERSION: '22.23.4'
   PNPM_VERSION: '10.13.1'
   GOVULNCHECK_VERSION: 'v1.9.0'
@@ -168,12 +168,10 @@ jobs:
 
       - name: Sign published image (keyless OIDC)
         env:
+          IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           DIGEST: ${{ steps.build.outputs.digest }}
-          TAGS: ${{ steps.meta.outputs.tags }}
         run: |
-          for tag in $TAGS; do
-            cosign sign --yes "${tag}@${DIGEST}"
-          done
+          cosign sign --yes "${IMAGE}@${DIGEST}"
 
   scan-image:
     name: Scan published image (Trivy)
