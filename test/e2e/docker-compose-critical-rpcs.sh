@@ -4,6 +4,7 @@ set -euo pipefail
 PROJECT="${QUOTA_E2E_PROJECT:-rate-limiter-e2e}"
 GRPC_PORT="${QUOTA_E2E_GRPC_PORT:-38080}"
 METRICS_PORT="${QUOTA_E2E_METRICS_PORT:-39090}"
+COMPOSE_UP_FLAGS="${COMPOSE_UP_FLAGS---build}"
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 COMPOSE_FILE="$ROOT_DIR/docker-compose.e2e.yml"
 
@@ -257,7 +258,8 @@ export QUOTA_E2E_GRPC_PORT="$GRPC_PORT"
 export QUOTA_E2E_METRICS_PORT="$METRICS_PORT"
 
 cleanup
-docker compose -p "$PROJECT" -f "$COMPOSE_FILE" up -d --build
+# shellcheck disable=SC2086
+docker compose -p "$PROJECT" -f "$COMPOSE_FILE" up -d ${COMPOSE_UP_FLAGS}
 
 wait_for_redis_ok 60 "quota service did not become ready"
 wait_for_health_status SERVING 30 "gRPC health did not report SERVING"

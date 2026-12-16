@@ -207,11 +207,24 @@ jobs:
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: true
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+      - name: Build server image from cache
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          target: server
+          push: false
+          load: true
+          tags: rate-limiter:e2e
+          cache-from: type=gha,scope=ci-docker
       - name: Install grpcurl
         run: |
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
           go install github.com/fullstorydev/grpcurl/cmd/grpcurl@${{ env.GRPCURL_VERSION }}
       - name: Run Docker Compose critical RPC e2e
+        env:
+          COMPOSE_UP_FLAGS: ""
         run: test/e2e/docker-compose-critical-rpcs.sh
 
   # ---------------------------------------------------------------------------
