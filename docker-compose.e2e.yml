@@ -20,6 +20,7 @@ services:
       retries: 20
 
   quota-service:
+    image: ${QUOTA_E2E_IMAGE:-rate-limiter:e2e}
     build:
       context: .
       target: server
