@@ -106,12 +106,13 @@ func serveConfig(cfg config.Config) error {
 	defer func() { _ = eventSink.Close() }()
 
 	quota, err := ratelimiterserver.New(ratelimiterserver.Options{
-		Product:     cfg.Product,
-		Environment: cfg.Environment,
-		Backend:     backend,
-		RedisMode:   cfg.RedisMode,
-		EventSink:   eventSink,
-		Logger:      logger,
+		Product:        cfg.Product,
+		Environment:    cfg.Environment,
+		Backend:        backend,
+		RedisMode:      cfg.RedisMode,
+		EventSink:      eventSink,
+		Logger:         logger,
+		TracerProvider: tel.TracerProvider,
 	})
 	if err != nil {
 		return fmt.Errorf("ratelimiterserver init: %w", err)
@@ -128,6 +129,12 @@ func serveConfig(cfg config.Config) error {
 	if err != nil {
 		return err
 	}
+	grpcOpts = append(grpcOpts, grpc.UnaryInterceptor(observability.UnaryServerInterceptor(observability.UnaryConfig{
+		Logger:          logger,
+		TracerProvider:  tel.TracerProvider,
+		TrustedCallers:  cfg.TraceTrustedCallers,
+		TrustAllCallers: cfg.TraceTrustAllCallers,
+	})))
 	server := grpc.NewServer(grpcOpts...)
 	quotav1.RegisterQuotaServiceServer(server, quota)
 	go runReservationExpirySweeper(ctx, quota, logger, time.Second, 100)
