@@ -180,6 +180,19 @@ func TestRunServeReturnsRedisInitializationError(t *testing.T) {
 	}
 }
 
+func TestRunServeRejectsInvalidOTelEndpoint(t *testing.T) {
+	t.Setenv("QUOTA_REDIS_MODE", "single_primary")
+	t.Setenv("QUOTA_EVENT_SINK", "none")
+	t.Setenv("QUOTA_TLS_ENABLED", "false")
+	t.Setenv("QUOTA_MTLS_ENABLED", "false")
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "ftp://collector.example.test:4318")
+
+	err := run([]string{"serve"})
+	if err == nil || !strings.Contains(err.Error(), "OTEL_EXPORTER_OTLP_ENDPOINT") {
+		t.Fatalf("run serve error = %v, want OTEL_EXPORTER_OTLP_ENDPOINT error", err)
+	}
+}
+
 func TestServeReturnsEventSinkInitializationErrorWithRedis(t *testing.T) {
 	redisURL := redisURLForStartupTest(t)
 	t.Setenv("QUOTA_REDIS_URL", redisURL)

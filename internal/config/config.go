@@ -10,39 +10,53 @@ import (
 )
 
 type Config struct {
-	Product          string
-	Environment      string
-	GRPCBindAddr     string
-	RedisURL         string
-	RedisMode        string
-	EventSink        string
-	EventDatabaseURL string
-	MetricsBindAddr  string
-	TLSEnabled       bool
-	TLSCertFile      string
-	TLSKeyFile       string
-	MTLSEnabled      bool
-	MTLSClientCAFile string
-	LogLevel         string
+	Product              string
+	Environment          string
+	GRPCBindAddr         string
+	RedisURL             string
+	RedisMode            string
+	EventSink            string
+	EventDatabaseURL     string
+	MetricsBindAddr      string
+	TLSEnabled           bool
+	TLSCertFile          string
+	TLSKeyFile           string
+	MTLSEnabled          bool
+	MTLSClientCAFile     string
+	LogLevel             string
+	TraceTrustedCallers  []string
+	TraceTrustAllCallers bool
+
+	traceTrustAllErr error
 }
 
 func Load() Config {
-	return Config{
-		Product:          env("QUOTA_PRODUCT", "default"),
-		Environment:      env("QUOTA_ENVIRONMENT", "local"),
-		GRPCBindAddr:     env("QUOTA_GRPC_BIND_ADDR", "0.0.0.0:8080"),
-		RedisURL:         env("QUOTA_REDIS_URL", "redis://localhost:6379/0"),
-		RedisMode:        env("QUOTA_REDIS_MODE", "single_primary"),
-		EventSink:        env("QUOTA_EVENT_SINK", "none"),
-		EventDatabaseURL: env("QUOTA_EVENT_DATABASE_URL", ""),
-		MetricsBindAddr:  env("QUOTA_METRICS_BIND_ADDR", "0.0.0.0:9090"),
-		TLSEnabled:       envBool("QUOTA_TLS_ENABLED", false),
-		TLSCertFile:      env("QUOTA_TLS_CERT_FILE", "/etc/quota/tls/server.crt"),
-		TLSKeyFile:       env("QUOTA_TLS_KEY_FILE", "/etc/quota/tls/server.key"),
-		MTLSEnabled:      envBool("QUOTA_MTLS_ENABLED", false),
-		MTLSClientCAFile: env("QUOTA_MTLS_CLIENT_CA_FILE", "/etc/quota/tls/client-ca.crt"),
-		LogLevel:         strings.ToLower(env("QUOTA_LOG_LEVEL", "info")),
+	cfg := Config{
+		Product:             env("QUOTA_PRODUCT", "default"),
+		Environment:         env("QUOTA_ENVIRONMENT", "local"),
+		GRPCBindAddr:        env("QUOTA_GRPC_BIND_ADDR", "0.0.0.0:8080"),
+		RedisURL:            env("QUOTA_REDIS_URL", "redis://localhost:6379/0"),
+		RedisMode:           env("QUOTA_REDIS_MODE", "single_primary"),
+		EventSink:           env("QUOTA_EVENT_SINK", "none"),
+		EventDatabaseURL:    env("QUOTA_EVENT_DATABASE_URL", ""),
+		MetricsBindAddr:     env("QUOTA_METRICS_BIND_ADDR", "0.0.0.0:9090"),
+		TLSEnabled:          envBool("QUOTA_TLS_ENABLED", false),
+		TLSCertFile:         env("QUOTA_TLS_CERT_FILE", "/etc/quota/tls/server.crt"),
+		TLSKeyFile:          env("QUOTA_TLS_KEY_FILE", "/etc/quota/tls/server.key"),
+		MTLSEnabled:         envBool("QUOTA_MTLS_ENABLED", false),
+		MTLSClientCAFile:    env("QUOTA_MTLS_CLIENT_CA_FILE", "/etc/quota/tls/client-ca.crt"),
+		LogLevel:            strings.ToLower(env("QUOTA_LOG_LEVEL", "info")),
+		TraceTrustedCallers: parseCSV(os.Getenv("QUOTA_TRACE_TRUSTED_CALLERS")),
 	}
+	if raw := strings.TrimSpace(os.Getenv("QUOTA_TRACE_TRUST_ALL_CALLERS")); raw != "" {
+		v, err := strconv.ParseBool(raw)
+		if err != nil {
+			cfg.traceTrustAllErr = fmt.Errorf("QUOTA_TRACE_TRUST_ALL_CALLERS=%q is unsupported; use a boolean", raw)
+		} else {
+			cfg.TraceTrustAllCallers = v
+		}
+	}
+	return cfg
 }
 
 func (c Config) Validate() error {
@@ -66,7 +80,23 @@ func (c Config) Validate() error {
 	if c.MTLSEnabled && c.MTLSClientCAFile == "" {
 		return errors.New("QUOTA_MTLS_CLIENT_CA_FILE is required when QUOTA_MTLS_ENABLED=true")
 	}
+	if c.traceTrustAllErr != nil {
+		return c.traceTrustAllErr
+	}
 	return nil
+}
+
+func parseCSV(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	var out []string
+	for part := range strings.SplitSeq(raw, ",") {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
 }
 
 func (c Config) Redacted() Config {
