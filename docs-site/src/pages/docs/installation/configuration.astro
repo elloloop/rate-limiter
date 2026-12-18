@@ -22,6 +22,11 @@ import DocsLayout from "../../../layouts/DocsLayout.astro";
     <tr><td><code>QUOTA_MTLS_ENABLED</code></td><td><code>false</code></td><td>Require client certs for transport security.</td></tr>
     <tr><td><code>QUOTA_MTLS_CLIENT_CA_FILE</code></td><td><code>/etc/quota/tls/client-ca.crt</code></td><td>Client CA path.</td></tr>
     <tr><td><code>QUOTA_LOG_LEVEL</code></td><td><code>info</code></td><td>Structured log level.</td></tr>
+    <tr><td><code>QUOTA_TRACE_TRUSTED_CALLERS</code></td><td></td><td>Comma-separated verified caller identities allowed to continue incoming <code>traceparent</code> traces.</td></tr>
+    <tr><td><code>QUOTA_TRACE_TRUST_ALL_CALLERS</code></td><td><code>false</code></td><td>Trust incoming <code>traceparent</code> from all callers instead of linking a new root trace.</td></tr>
+    <tr><td><code>OTEL_EXPORTER_OTLP_ENDPOINT</code></td><td></td><td>Optional <code>http://</code> or <code>https://</code> OTLP collector URL (enables export; off by default).</td></tr>
+    <tr><td><code>OTEL_EXPORTER_OTLP_PROTOCOL</code></td><td><code>http/protobuf</code></td><td>OTLP transport protocol (<code>http/protobuf</code> or <code>grpc</code>).</td></tr>
+    <tr><td><code>OTEL_TRACES_SAMPLER</code></td><td><code>parentbased_always_on</code></td><td>OpenTelemetry trace sampler (with optional <code>OTEL_TRACES_SAMPLER_ARG</code> in <code>[0, 1]</code>).</td></tr>
   </table>
 
   <h2>No auth config</h2>

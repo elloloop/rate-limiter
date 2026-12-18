@@ -21,6 +21,10 @@ import { Code } from "astro-expressive-code/components";
   <Code code={`grpc.reflection.v1alpha.ServerReflection`} lang="text" />
 
   <h2>Metrics</h2>
+  <p>
+    Prometheus metrics are served on <code>QUOTA_METRICS_BIND_ADDR</code> (<code>/metrics</code>)
+    and pushed under the same names when OTLP metrics export is enabled via <code>OTEL_*</code>.
+  </p>
   <Code code={`quota_requests_total{rpc,action,product,allowed,reason}
 quota_request_duration_ms{rpc,action,product}
 quota_denials_total{action,product,limit_id}
@@ -31,6 +35,17 @@ quota_reservations_expired_total
 quota_leases_active
 quota_overages_total
 quota_event_emit_errors_total`} lang="text" />
+
+  <h2>Tracing &amp; Structured Logs</h2>
+  <p>
+    All logs write structured JSON to <code>stdout</code> (and OTLP when enabled): a
+    <code>request</code> completion line, a <code>refusal</code> line with a fixed
+    <code>reason_code</code>, and a <code>request_error</code> line on internal faults.
+    Server spans wrap every RPC alongside child <code>redis.*</code> and <code>events.*</code>
+    spans; incoming <code>traceparent</code> headers join only for callers matched by
+    <code>QUOTA_TRACE_TRUSTED_CALLERS</code> or <code>QUOTA_TRACE_TRUST_ALL_CALLERS=true</code>,
+    and otherwise start a new root trace linked via <code>trace.Link</code>. Export is off by default.
+  </p>
 
   <h2>Events</h2>
   <p>

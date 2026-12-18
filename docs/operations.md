@@ -46,6 +46,13 @@ quota_overages_total
 quota_event_emit_errors_total
 ```
 
+When OpenTelemetry OTLP metrics export is enabled via `OTEL_EXPORTER_OTLP_ENDPOINT` or `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT`, the same metric families are pushed under the same names.
+
+## Tracing & Structured Logs
+
+- **Structured JSON logs (`stdout` + optional OTLP):** Every completed gRPC request emits a `request` line (`method`, `result_code`, `duration_ms`, `trace_id`, `request_id`, `calling_service`, `verified_caller_ids`), quota/policy refusals emit a `refusal` line with a fixed `reason_code`, and internal faults emit a `request_error` line with `cause`. OTLP exporter errors are throttled to at most once per minute, and enabled providers flush up to 5s on shutdown.
+- **Traces:** One server span per gRPC call plus child spans for Redis (`redis.*`) and event sink (`events.*`) calls. Incoming `traceparent` headers are joined only for verified callers listed in `QUOTA_TRACE_TRUSTED_CALLERS` (or when `QUOTA_TRACE_TRUST_ALL_CALLERS=true`); all other callers receive a fresh root trace linked via `trace.Link`. Export is **off by default** and configured via standard `OTEL_*` variables (`http://` or `https://` endpoints only).
+
 ## Events
 
 Event emission is append-only and factual. It is not a reporting API.
