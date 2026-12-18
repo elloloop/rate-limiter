@@ -856,7 +856,7 @@ func TestReservationLifecycleResultStates(t *testing.T) {
 func TestDecisionFromReservationIncrementDefaultsDeniedMessage(t *testing.T) {
 	svc := newUnitService(t, &countingBackend{}, nil)
 
-	decision := svc.decisionFromReservationIncrement(backend.DecisionResult{
+	decision := svc.decisionFromReservationIncrement(context.Background(), backend.DecisionResult{
 		Allowed: false,
 		Statuses: []backend.ScriptStatus{{
 			LimitID:   "increment_limit",
@@ -881,12 +881,12 @@ func TestDecisionFromReservationIncrementDefaultsDeniedMessage(t *testing.T) {
 		t.Fatalf("message = %q, want denied default", decision.GetMessage())
 	}
 
-	invalid := svc.decisionFromReservationIncrement(backend.DecisionResult{Allowed: false}, nil, 3)
+	invalid := svc.decisionFromReservationIncrement(context.Background(), backend.DecisionResult{Allowed: false}, nil, 3)
 	if invalid.GetReason() != quotav1.DecisionReason_DECISION_REASON_INVALID_REQUEST || invalid.GetMessage() != "increment reservation denied" {
 		t.Fatalf("unexpected invalid increment decision: %v", invalid)
 	}
 
-	custom := svc.decisionFromReservationIncrement(backend.DecisionResult{Allowed: false, Message: "reservation is finalized"}, nil, 3)
+	custom := svc.decisionFromReservationIncrement(context.Background(), backend.DecisionResult{Allowed: false, Message: "reservation is finalized"}, nil, 3)
 	if custom.GetMessage() != "reservation is finalized" {
 		t.Fatalf("custom message was not preserved: %v", custom)
 	}
@@ -1322,7 +1322,7 @@ func TestDecisionFromResultMessageAndIDFallback(t *testing.T) {
 	limit := unitDurationLimit("decision_fallback", 10)
 	svc := newUnitService(t, &countingBackend{}, nil)
 
-	decision := svc.decisionFromResult(backend.DecisionResult{
+	decision := svc.decisionFromResult(context.Background(), backend.DecisionResult{
 		Allowed: true,
 		Message: "backend message",
 		Statuses: []backend.ScriptStatus{{

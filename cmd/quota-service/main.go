@@ -113,6 +113,7 @@ func serveConfig(cfg config.Config) error {
 		EventSink:      eventSink,
 		Logger:         logger,
 		TracerProvider: tel.TracerProvider,
+		MeterProvider:  tel.MeterProvider,
 	})
 	if err != nil {
 		return fmt.Errorf("ratelimiterserver init: %w", err)

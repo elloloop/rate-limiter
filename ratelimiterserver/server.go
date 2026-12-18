@@ -78,7 +78,7 @@ func New(opts Options) (*Server, error) {
 		prefix:      keys.Prefix(opts.Environment, opts.Product),
 		store:       wrapBackendWithTracer(opts.Backend, opts.TracerProvider),
 		events:      wrapEventSinkWithTracer(opts.EventSink, opts.TracerProvider),
-		metrics:     metrics.New(opts.Metrics),
+		metrics:     metrics.NewWithMeter(opts.Metrics, opts.MeterProvider),
 		logger:      logger,
 	}, nil
 }
@@ -101,11 +101,11 @@ func (s *Server) ExpireReservations(ctx context.Context, batchSize int64) (int64
 	}
 	result, err := s.store.ExpireReservations(ctx, keys.ReservationExpiryIndex(s.prefix), time.Now(), batchSize)
 	if err != nil {
-		s.metrics.RedisError()
+		s.metrics.RedisErrorContext(ctx)
 		return 0, err
 	}
 	if result.Expired > 0 {
-		s.metrics.ReservationsExpired(float64(result.Expired))
+		s.metrics.ReservationsExpiredContext(ctx, float64(result.Expired))
 	}
 	return result.Expired, nil
 }
@@ -128,13 +128,13 @@ func (s *Server) Consume(ctx context.Context, req *quotav1.ConsumeRequest) (*quo
 	}
 	result, err := s.store.Consume(ctx, keys.Request(s.prefix, req.GetRequestId()), time.Now(), ops, req.GetOptions().GetDryRun(), uuid.NewString())
 	if err != nil {
-		s.metrics.RedisError()
+		s.metrics.RedisErrorContext(ctx)
 		return nil, status.Errorf(codes.Unavailable, "redis consume: %v", err)
 	}
 	if result.Cached {
-		s.metrics.IdempotencyHit()
+		s.metrics.IdempotencyHitContext(ctx)
 	}
-	decision := s.decisionFromResult(result, req.GetLimits(), req.GetCost(), req.GetOptions().GetDryRun(), "consume")
+	decision := s.decisionFromResult(ctx, result, req.GetLimits(), req.GetCost(), req.GetOptions().GetDryRun(), "consume")
 	s.recordMetrics(ctx, "Consume", req.GetAction(), decision, start)
 	if req.GetOptions().GetEmitEvent() {
 		eventType := "quota.consumed"
@@ -179,20 +179,20 @@ func (s *Server) Reserve(ctx context.Context, req *quotav1.ReserveRequest) (*quo
 		uuid.NewString(),
 	)
 	if err != nil {
-		s.metrics.RedisError()
+		s.metrics.RedisErrorContext(ctx)
 		return nil, status.Errorf(codes.Unavailable, "redis reserve: %v", err)
 	}
 	if result.Cached {
-		s.metrics.IdempotencyHit()
+		s.metrics.IdempotencyHitContext(ctx)
 		if result.ReservationID != "" {
 			reservation, _ = s.store.GetReservation(ctx, keys.Reservation(s.prefix, result.ReservationID))
 		}
 	}
-	decision := s.decisionFromResult(result, req.GetLimits(), req.GetReserveCost(), req.GetOptions().GetDryRun(), "reserve")
+	decision := s.decisionFromResult(ctx, result, req.GetLimits(), req.GetReserveCost(), req.GetOptions().GetDryRun(), "reserve")
 	if !decision.GetAllowed() || req.GetOptions().GetDryRun() {
 		reservation = nil
 	} else if !result.Cached {
-		s.metrics.ReservationInc()
+		s.metrics.ReservationIncContext(ctx)
 	}
 	s.recordMetrics(ctx, "Reserve", req.GetAction(), decision, start)
 	if req.GetOptions().GetEmitEvent() {
@@ -228,11 +228,11 @@ func (s *Server) IncrementReservation(ctx context.Context, req *quotav1.Incremen
 		uuid.NewString(),
 	)
 	if err != nil {
-		s.metrics.RedisError()
+		s.metrics.RedisErrorContext(ctx)
 		return nil, status.Errorf(codes.Unavailable, "redis increment reservation: %v", err)
 	}
 	if result.Cached || result.Decision.Cached {
-		s.metrics.IdempotencyHit()
+		s.metrics.IdempotencyHitContext(ctx)
 	}
 	if !result.Found {
 		return nil, status.Error(codes.NotFound, "reservation not found")
@@ -240,7 +240,7 @@ func (s *Server) IncrementReservation(ctx context.Context, req *quotav1.Incremen
 	if !result.Active {
 		return nil, status.Error(codes.FailedPrecondition, "reservation is not active")
 	}
-	decision := s.decisionFromReservationIncrement(result.Decision, result.Reservation, req.GetDeltaCost())
+	decision := s.decisionFromReservationIncrement(ctx, result.Decision, result.Reservation, req.GetDeltaCost())
 	action := ""
 	if result.Reservation != nil {
 		action = result.Reservation.GetAction()
@@ -265,20 +265,20 @@ func (s *Server) FinalizeReservation(ctx context.Context, req *quotav1.FinalizeR
 	}
 	result, err := s.store.FinalizeReservation(ctx, keys.Request(s.prefix, req.GetRequestId()), keys.Reservation(s.prefix, req.GetReservationId()), keys.ReservationExpiryIndex(s.prefix), req.GetActualCost(), time.Now())
 	if err != nil {
-		s.metrics.RedisError()
+		s.metrics.RedisErrorContext(ctx)
 		return nil, status.Errorf(codes.Unavailable, "redis finalize reservation: %v", err)
 	}
 	if result.Cached {
-		s.metrics.IdempotencyHit()
+		s.metrics.IdempotencyHitContext(ctx)
 	}
 	if !result.Found {
 		return nil, status.Error(codes.NotFound, "reservation not found")
 	}
 	if result.Finalized && !result.Cached {
-		s.metrics.ReservationDec()
+		s.metrics.ReservationDecContext(ctx)
 	}
 	if result.OverageCost > 0 && !result.Cached {
-		s.metrics.Overage()
+		s.metrics.OverageContext(ctx)
 	}
 	return &quotav1.FinalizeReservationResponse{
 		ReservationId: req.GetReservationId(),
@@ -299,17 +299,17 @@ func (s *Server) ReleaseReservation(ctx context.Context, req *quotav1.ReleaseRes
 	}
 	result, err := s.store.ReleaseReservation(ctx, keys.Request(s.prefix, req.GetRequestId()), keys.Reservation(s.prefix, req.GetReservationId()), keys.ReservationExpiryIndex(s.prefix), time.Now())
 	if err != nil {
-		s.metrics.RedisError()
+		s.metrics.RedisErrorContext(ctx)
 		return nil, status.Errorf(codes.Unavailable, "redis release reservation: %v", err)
 	}
 	if result.Cached {
-		s.metrics.IdempotencyHit()
+		s.metrics.IdempotencyHitContext(ctx)
 	}
 	if !result.Found {
 		return nil, status.Error(codes.NotFound, "reservation not found")
 	}
 	if result.Released && !result.Cached {
-		s.metrics.ReservationDec()
+		s.metrics.ReservationDecContext(ctx)
 	}
 	return &quotav1.ReleaseReservationResponse{
 		ReservationId: req.GetReservationId(),
@@ -339,20 +339,20 @@ func (s *Server) AcquireLease(ctx context.Context, req *quotav1.AcquireLeaseRequ
 	leaseTTL := time.Duration(req.GetLeaseTtlMs()) * time.Millisecond
 	result, err := s.store.AcquireLease(ctx, keys.Request(s.prefix, req.GetRequestId()), keys.Lease(s.prefix, lease.GetLeaseId()), lease, leaseTTL, ops, req.GetOptions().GetDryRun(), uuid.NewString())
 	if err != nil {
-		s.metrics.RedisError()
+		s.metrics.RedisErrorContext(ctx)
 		return nil, status.Errorf(codes.Unavailable, "redis acquire lease: %v", err)
 	}
 	if result.Cached {
-		s.metrics.IdempotencyHit()
+		s.metrics.IdempotencyHitContext(ctx)
 		if result.LeaseID != "" {
 			lease, _ = s.store.GetLease(ctx, keys.Lease(s.prefix, result.LeaseID))
 		}
 	}
-	decision := s.decisionFromResult(result, req.GetLimits(), 1, req.GetOptions().GetDryRun(), "acquire lease")
+	decision := s.decisionFromResult(ctx, result, req.GetLimits(), 1, req.GetOptions().GetDryRun(), "acquire lease")
 	if !decision.GetAllowed() || req.GetOptions().GetDryRun() {
 		lease = nil
 	} else if !result.Cached {
-		s.metrics.LeaseInc()
+		s.metrics.LeaseIncContext(ctx)
 	}
 	s.recordMetrics(ctx, "AcquireLease", req.GetAction(), decision, start)
 	if req.GetOptions().GetEmitEvent() {
@@ -377,11 +377,11 @@ func (s *Server) RenewLease(ctx context.Context, req *quotav1.RenewLeaseRequest)
 	}
 	result, err := s.store.RenewLease(ctx, keys.Request(s.prefix, req.GetRequestId()), keys.Lease(s.prefix, req.GetLeaseId()), req.GetLeaseId(), time.Duration(req.GetExtendTtlMs())*time.Millisecond, time.Now())
 	if err != nil {
-		s.metrics.RedisError()
+		s.metrics.RedisErrorContext(ctx)
 		return nil, status.Errorf(codes.Unavailable, "redis renew lease: %v", err)
 	}
 	if result.Cached {
-		s.metrics.IdempotencyHit()
+		s.metrics.IdempotencyHitContext(ctx)
 	}
 	if !result.Found {
 		return nil, status.Error(codes.NotFound, "lease not found")
@@ -401,17 +401,17 @@ func (s *Server) ReleaseLease(ctx context.Context, req *quotav1.ReleaseLeaseRequ
 	}
 	result, err := s.store.ReleaseLease(ctx, keys.Request(s.prefix, req.GetRequestId()), keys.Lease(s.prefix, req.GetLeaseId()), req.GetLeaseId())
 	if err != nil {
-		s.metrics.RedisError()
+		s.metrics.RedisErrorContext(ctx)
 		return nil, status.Errorf(codes.Unavailable, "redis release lease: %v", err)
 	}
 	if result.Cached {
-		s.metrics.IdempotencyHit()
+		s.metrics.IdempotencyHitContext(ctx)
 	}
 	if !result.Found {
 		return nil, status.Error(codes.NotFound, "lease not found")
 	}
 	if result.Released && !result.Cached {
-		s.metrics.LeaseDec()
+		s.metrics.LeaseDecContext(ctx)
 	}
 	return &quotav1.ReleaseLeaseResponse{LeaseId: req.GetLeaseId(), Released: result.Released}, nil
 }
@@ -448,7 +448,7 @@ func (s *Server) Explain(ctx context.Context, req *quotav1.ExplainRequest) (*quo
 	}
 	usage, err := s.currentUsage(ctx, req.GetLimits(), time.Now())
 	if err != nil {
-		s.metrics.RedisError()
+		s.metrics.RedisErrorContext(ctx)
 		return nil, status.Errorf(codes.Unavailable, "redis usage: %v", err)
 	}
 	wouldAllow := true
@@ -477,7 +477,7 @@ func (s *Server) GetCurrentUsage(ctx context.Context, req *quotav1.GetCurrentUsa
 	}
 	usage, err := s.currentUsage(ctx, req.GetLimits(), time.Now())
 	if err != nil {
-		s.metrics.RedisError()
+		s.metrics.RedisErrorContext(ctx)
 		return nil, status.Errorf(codes.Unavailable, "redis usage: %v", err)
 	}
 	return &quotav1.GetCurrentUsageResponse{LimitStatuses: usage}, nil
@@ -797,7 +797,7 @@ func (s *Server) gcraUsage(ctx context.Context, key string, limit *quotav1.Limit
 	return 1, 0, nil
 }
 
-func (s *Server) decisionFromResult(result backend.DecisionResult, supplied []*quotav1.Limit, cost int64, dryRun bool, op string) *quotav1.Decision {
+func (s *Server) decisionFromResult(ctx context.Context, result backend.DecisionResult, supplied []*quotav1.Limit, cost int64, dryRun bool, op string) *quotav1.Decision {
 	reason := quotav1.DecisionReason_DECISION_REASON_ALLOWED
 	message := "allowed"
 	if !result.Allowed {
@@ -838,7 +838,7 @@ func (s *Server) decisionFromResult(result backend.DecisionResult, supplied []*q
 			if st.GetAlgorithm() == quotav1.Algorithm_ALGORITHM_CONCURRENCY {
 				reason = quotav1.DecisionReason_DECISION_REASON_CONCURRENCY_EXCEEDED
 			}
-			s.metrics.Denial(st.GetAction(), s.product, st.GetLimitId())
+			s.metrics.DenialContext(ctx, st.GetAction(), s.product, st.GetLimitId())
 		}
 		statuses = append(statuses, st)
 	}
@@ -861,7 +861,7 @@ func (s *Server) decisionFromResult(result backend.DecisionResult, supplied []*q
 	}
 }
 
-func (s *Server) decisionFromReservationIncrement(result backend.DecisionResult, reservation *quotav1.Reservation, cost int64) *quotav1.Decision {
+func (s *Server) decisionFromReservationIncrement(ctx context.Context, result backend.DecisionResult, reservation *quotav1.Reservation, cost int64) *quotav1.Decision {
 	reason := quotav1.DecisionReason_DECISION_REASON_ALLOWED
 	message := "reservation incremented"
 	if !result.Allowed {
@@ -899,7 +899,7 @@ func (s *Server) decisionFromReservationIncrement(result backend.DecisionResult,
 			}
 		}
 		if !st.GetAllowed() {
-			s.metrics.Denial(st.GetAction(), s.product, st.GetLimitId())
+			s.metrics.DenialContext(ctx, st.GetAction(), s.product, st.GetLimitId())
 		}
 		statuses = append(statuses, st)
 	}
@@ -925,7 +925,7 @@ func (s *Server) decisionFromReservationIncrement(result backend.DecisionResult,
 
 func (s *Server) recordMetrics(ctx context.Context, rpc, action string, decision *quotav1.Decision, start time.Time) {
 	observability.SetRefusal(ctx, decisionRefusalReason(decision))
-	s.metrics.Observe(rpc, action, s.product, decision.GetAllowed(), decision.GetReason().String(), start)
+	s.metrics.ObserveContext(ctx, rpc, action, s.product, decision.GetAllowed(), decision.GetReason().String(), start)
 }
 
 func (s *Server) emit(ctx context.Context, eventType, requestID string, reqCtx *quotav1.RequestContext, action string, cost int64, decision *quotav1.Decision, reservation *quotav1.Reservation, lease *quotav1.Lease) {

@@ -6,6 +6,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
@@ -132,5 +135,34 @@ func TestTracedBackendAndSinkAndRefusalMapping(t *testing.T) {
 	}
 	if got := decisionRefusalReason(&quotav1.Decision{Allowed: false, Reason: quotav1.DecisionReason_DECISION_REASON_LIMIT_EXCEEDED}); got != "limit_exceeded" {
 		t.Fatalf("limit exceeded reason = %q", got)
+	}
+}
+
+func TestServerOptionsMeterProviderPushesMetrics(t *testing.T) {
+	reader := sdkmetric.NewManualReader()
+	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+	t.Cleanup(func() { _ = mp.Shutdown(context.Background()) })
+
+	svc, err := New(Options{
+		Product:       "acme",
+		Environment:   "test",
+		Backend:       &spyBackendAll{},
+		Metrics:       prometheus.NewRegistry(),
+		MeterProvider: mp,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	svc.recordMetrics(context.Background(), "Consume", "api.call", &quotav1.Decision{
+		Allowed: true,
+		Reason:  quotav1.DecisionReason_DECISION_REASON_ALLOWED,
+	}, time.Now().Add(-5*time.Millisecond))
+
+	var rm metricdata.ResourceMetrics
+	if err := reader.Collect(context.Background(), &rm); err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	if len(rm.ScopeMetrics) == 0 || len(rm.ScopeMetrics[0].Metrics) == 0 {
+		t.Fatal("expected OTel metrics from Server.recordMetrics")
 	}
 }
