@@ -4,6 +4,7 @@ import (
 	"log/slog"
 
 	"github.com/prometheus/client_golang/prometheus"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/elloloop/rate-limiter/internal/events"
 	"github.com/elloloop/rate-limiter/ratelimiterserver/backend"
@@ -64,4 +65,8 @@ type Options struct {
 	// the embedded consumer typically wants to merge into its own
 	// registry by constructing one and passing it here.
 	Metrics prometheus.Registerer
+
+	// TracerProvider supplies OpenTelemetry spans for backend and
+	// event-sink calls. nil installs a no-op tracer provider.
+	TracerProvider trace.TracerProvider
 }

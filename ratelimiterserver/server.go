@@ -17,6 +17,7 @@ import (
 	"github.com/elloloop/rate-limiter/internal/keys"
 	"github.com/elloloop/rate-limiter/internal/limits"
 	"github.com/elloloop/rate-limiter/internal/metrics"
+	"github.com/elloloop/rate-limiter/internal/observability"
 	"github.com/elloloop/rate-limiter/ratelimiterserver/backend"
 )
 
@@ -75,8 +76,8 @@ func New(opts Options) (*Server, error) {
 		environment: opts.Environment,
 		redisMode:   redisMode,
 		prefix:      keys.Prefix(opts.Environment, opts.Product),
-		store:       opts.Backend,
-		events:      opts.EventSink,
+		store:       wrapBackendWithTracer(opts.Backend, opts.TracerProvider),
+		events:      wrapEventSinkWithTracer(opts.EventSink, opts.TracerProvider),
 		metrics:     metrics.New(opts.Metrics),
 		logger:      logger,
 	}, nil
@@ -134,7 +135,7 @@ func (s *Server) Consume(ctx context.Context, req *quotav1.ConsumeRequest) (*quo
 		s.metrics.IdempotencyHit()
 	}
 	decision := s.decisionFromResult(result, req.GetLimits(), req.GetCost(), req.GetOptions().GetDryRun(), "consume")
-	s.recordMetrics("Consume", req.GetAction(), decision, start)
+	s.recordMetrics(ctx, "Consume", req.GetAction(), decision, start)
 	if req.GetOptions().GetEmitEvent() {
 		eventType := "quota.consumed"
 		if !decision.GetAllowed() {
@@ -193,7 +194,7 @@ func (s *Server) Reserve(ctx context.Context, req *quotav1.ReserveRequest) (*quo
 	} else if !result.Cached {
 		s.metrics.ReservationInc()
 	}
-	s.recordMetrics("Reserve", req.GetAction(), decision, start)
+	s.recordMetrics(ctx, "Reserve", req.GetAction(), decision, start)
 	if req.GetOptions().GetEmitEvent() {
 		eventType := "quota.reserved"
 		if !decision.GetAllowed() {
@@ -244,7 +245,7 @@ func (s *Server) IncrementReservation(ctx context.Context, req *quotav1.Incremen
 	if result.Reservation != nil {
 		action = result.Reservation.GetAction()
 	}
-	s.recordMetrics("IncrementReservation", action, decision, start)
+	s.recordMetrics(ctx, "IncrementReservation", action, decision, start)
 	return &quotav1.IncrementReservationResponse{
 		Decision:     decision,
 		ReservedCost: result.ReservedCost,
@@ -353,7 +354,7 @@ func (s *Server) AcquireLease(ctx context.Context, req *quotav1.AcquireLeaseRequ
 	} else if !result.Cached {
 		s.metrics.LeaseInc()
 	}
-	s.recordMetrics("AcquireLease", req.GetAction(), decision, start)
+	s.recordMetrics(ctx, "AcquireLease", req.GetAction(), decision, start)
 	if req.GetOptions().GetEmitEvent() {
 		eventType := "quota.lease_acquired"
 		if !decision.GetAllowed() {
@@ -922,7 +923,8 @@ func (s *Server) decisionFromReservationIncrement(result backend.DecisionResult,
 	}
 }
 
-func (s *Server) recordMetrics(rpc, action string, decision *quotav1.Decision, start time.Time) {
+func (s *Server) recordMetrics(ctx context.Context, rpc, action string, decision *quotav1.Decision, start time.Time) {
+	observability.SetRefusal(ctx, decisionRefusalReason(decision))
 	s.metrics.Observe(rpc, action, s.product, decision.GetAllowed(), decision.GetReason().String(), start)
 }
 
