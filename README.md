@@ -82,7 +82,18 @@ QUOTA_TLS_KEY_FILE=/etc/quota/tls/server.key
 QUOTA_MTLS_ENABLED=false
 QUOTA_MTLS_CLIENT_CA_FILE=/etc/quota/tls/client-ca.crt
 QUOTA_LOG_LEVEL=info
+QUOTA_TRACE_TRUSTED_CALLERS=
+QUOTA_TRACE_TRUST_ALL_CALLERS=false
+
+# Opt-in OpenTelemetry export (off by default)
+# OTEL_EXPORTER_OTLP_ENDPOINT=https://collector.example.com:4318
+# OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
+# OTEL_SERVICE_NAME=rate-limiter
+# OTEL_TRACES_SAMPLER=parentbased_traceidratio
+# OTEL_TRACES_SAMPLER_ARG=1.0
 ```
+
+See [`docs/UPGRADE.md`](./docs/UPGRADE.md) and [the operations guide](./docs/operations.md) for structured logging, tracing, and OTLP metrics details.
 
 ## Consuming the API
 
