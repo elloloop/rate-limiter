@@ -26,6 +26,7 @@ import (
 	"github.com/elloloop/rate-limiter/internal/config"
 	"github.com/elloloop/rate-limiter/internal/events"
 	"github.com/elloloop/rate-limiter/internal/limits"
+	"github.com/elloloop/rate-limiter/internal/observability"
 	"github.com/elloloop/rate-limiter/ratelimiterserver"
 	rlredis "github.com/elloloop/rate-limiter/ratelimiterserver/backend/redis"
 )
@@ -75,9 +76,22 @@ func serveConfig(cfg config.Config) error {
 	if err := cfg.Validate(); err != nil {
 		return err
 	}
-	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: logLevel(cfg.LogLevel)}))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	tel, err := observability.Setup(ctx, observability.SetupOptions{
+		Level:   logLevel(cfg.LogLevel),
+		Version: version,
+	})
+	if err != nil {
+		return err
+	}
+	defer func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = tel.Shutdown(shutdownCtx)
+	}()
+	logger := tel.Logger
 
 	backend, err := rlredis.New(ctx, cfg.RedisURL)
 	if err != nil {

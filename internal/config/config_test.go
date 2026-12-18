@@ -200,3 +200,29 @@ func containsAny(value string, needles []string) bool {
 	}
 	return false
 }
+
+func TestLoadTraceTrustSettingsAndValidation(t *testing.T) {
+	t.Setenv("QUOTA_TRACE_TRUSTED_CALLERS", "gateway, billing , , admin ")
+	t.Setenv("QUOTA_TRACE_TRUST_ALL_CALLERS", "true")
+
+	cfg := Load()
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+	if !cfg.TraceTrustAllCallers {
+		t.Fatal("TraceTrustAllCallers = false, want true")
+	}
+	if len(cfg.TraceTrustedCallers) != 3 || cfg.TraceTrustedCallers[0] != "gateway" {
+		t.Fatalf("TraceTrustedCallers = %+v", cfg.TraceTrustedCallers)
+	}
+
+	t.Setenv("QUOTA_TRACE_TRUSTED_CALLERS", " , ")
+	t.Setenv("QUOTA_TRACE_TRUST_ALL_CALLERS", "not-bool")
+	bad := Load()
+	if len(bad.TraceTrustedCallers) != 0 {
+		t.Fatalf("expected empty TraceTrustedCallers, got %+v", bad.TraceTrustedCallers)
+	}
+	if err := bad.Validate(); err == nil || !strings.Contains(err.Error(), "QUOTA_TRACE_TRUST_ALL_CALLERS") {
+		t.Fatalf("Validate err = %v", err)
+	}
+}
