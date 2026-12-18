@@ -4,6 +4,7 @@ import (
 	"log/slog"
 
 	"github.com/prometheus/client_golang/prometheus"
+	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/elloloop/rate-limiter/internal/events"
@@ -69,4 +70,8 @@ type Options struct {
 	// TracerProvider supplies OpenTelemetry spans for backend and
 	// event-sink calls. nil installs a no-op tracer provider.
 	TracerProvider trace.TracerProvider
+
+	// MeterProvider supplies OpenTelemetry metrics pushed via OTLP. nil
+	// installs a no-op meter provider.
+	MeterProvider metric.MeterProvider
 }

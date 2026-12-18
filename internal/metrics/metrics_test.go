@@ -2,6 +2,7 @@ package metrics
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,10 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+	"go.opentelemetry.io/otel/metric"
+	metricnoop "go.opentelemetry.io/otel/metric/noop"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 )
 
 func TestHandlerExposesDocumentedMetrics(t *testing.T) {
@@ -119,4 +124,90 @@ func waitForMetrics(t *testing.T, url string) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	t.Fatalf("metrics server did not start at %s", url)
+}
+
+func TestNewWithMeterPushesOTelMetrics(t *testing.T) {
+	reader := sdkmetric.NewManualReader()
+	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+	t.Cleanup(func() { _ = mp.Shutdown(context.Background()) })
+
+	m := NewWithMeter(prometheus.NewRegistry(), mp)
+	ctx := context.Background()
+	m.Observe("Consume", "workspace.email.recipients", "workspace", true, "DECISION_REASON_ALLOWED", time.Now().Add(-15*time.Millisecond))
+	m.ObserveContext(ctx, "Consume", "workspace.email.recipients", "workspace", false, "DECISION_REASON_LIMIT_EXCEEDED", time.Now().Add(-10*time.Millisecond))
+	m.Denial("workspace.email.recipients", "workspace", "user_daily")
+	m.DenialContext(ctx, "workspace.email.recipients", "workspace", "user_daily")
+	m.RedisError()
+	m.RedisErrorContext(ctx)
+	m.IdempotencyHit()
+	m.IdempotencyHitContext(ctx)
+	m.ReservationInc()
+	m.ReservationIncContext(ctx)
+	m.ReservationDec()
+	m.ReservationDecContext(ctx)
+	m.ReservationsExpired(2)
+	m.ReservationsExpiredContext(ctx, 1)
+	m.LeaseInc()
+	m.LeaseIncContext(ctx)
+	m.LeaseDec()
+	m.LeaseDecContext(ctx)
+	m.Overage()
+	m.OverageContext(ctx)
+
+	var rm metricdata.ResourceMetrics
+	if err := reader.Collect(context.Background(), &rm); err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	seen := map[string]bool{}
+	for _, sm := range rm.ScopeMetrics {
+		for _, item := range sm.Metrics {
+			seen[item.Name] = true
+		}
+	}
+	for _, want := range []string{
+		"quota_requests_total",
+		"quota_request_duration_ms",
+		"quota_denials_total",
+		"quota_redis_errors_total",
+		"quota_idempotency_hits_total",
+		"quota_reservations_active",
+		"quota_reservations_expired_total",
+		"quota_leases_active",
+		"quota_overages_total",
+	} {
+		if !seen[want] {
+			t.Fatalf("OTel metrics missing %q (saw %+v)", want, seen)
+		}
+	}
+}
+
+type failingMeterProvider struct{ metricnoop.MeterProvider }
+
+func (failingMeterProvider) Meter(string, ...metric.MeterOption) metric.Meter {
+	return failingMeter{}
+}
+
+type failingMeter struct{ metricnoop.Meter }
+
+func (failingMeter) Int64Counter(string, ...metric.Int64CounterOption) (metric.Int64Counter, error) {
+	return nil, errors.New("counter error")
+}
+
+func (failingMeter) Float64Counter(string, ...metric.Float64CounterOption) (metric.Float64Counter, error) {
+	return nil, errors.New("float counter error")
+}
+
+func (failingMeter) Int64UpDownCounter(string, ...metric.Int64UpDownCounterOption) (metric.Int64UpDownCounter, error) {
+	return nil, errors.New("updown error")
+}
+
+func (failingMeter) Float64Histogram(string, ...metric.Float64HistogramOption) (metric.Float64Histogram, error) {
+	return nil, errors.New("histogram error")
+}
+
+func TestNewWithMeterHandlesInstrumentErrors(t *testing.T) {
+	m := NewWithMeter(prometheus.NewRegistry(), failingMeterProvider{})
+	if m == nil {
+		t.Fatal("NewWithMeter returned nil")
+	}
 }
